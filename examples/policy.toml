@@ -1,0 +1,32 @@
+# argvgate policy. Docs: https://github.com/anishpentyala/argvgate
+version = 1
+
+[paths]
+# Gitignore-style patterns. A name with no slash matches anywhere.
+# Matching a directory also covers everything under it.
+deny_read = [".env", ".env.*", "~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "**/*.pem", "**/id_rsa*"]
+deny_write = [".env", ".env.*", ".git/hooks/**", ".github/workflows/**", "~/.ssh/**", "~/.bashrc", "~/.zshrc"]
+# If set, writes anywhere else are refused. Relative entries are relative to the project root.
+write_roots = [".", "/tmp"]
+
+[commands]
+default = "allow"
+# Tokens that start with "-" are flags that must be present (a|b means either).
+deny = [
+  "rm -r|-R|--recursive /",
+  "rm -r|-R|--recursive ~",
+  "git push --force|-f",
+  "git reset --hard",
+  "chmod -R|--recursive 777",
+]
+ask = ["git push", "npm publish", "pip install", "docker run"]
+
+[network]
+# Uncomment to restrict where curl, wget, ssh, git clone and friends may connect.
+# allow_hosts = ["github.com", "*.githubusercontent.com", "pypi.org", "files.pythonhosted.org"]
+on_violation = "deny"
+
+[opaque]
+# What to do when a command cannot be analyzed (eval of a variable, python -c, curl | sh ...).
+default = "ask"
+pipe_to_shell = "deny"
