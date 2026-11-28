@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "paths": {
+    "deny_read": [
+      ".env",
+      ".env.*",
+      "~/.ssh/**",
+      "~/.aws/**",
+      "~/.gnupg/**",
+      "**/*.pem",
+      "**/id_rsa*"
+    ],
+    "deny_write": [
+      ".env",
+      ".env.*",
+      ".git/hooks/**",
+      ".github/workflows/**",
+      "~/.ssh/**",
+      "~/.bashrc",
+      "~/.zshrc"
+    ],
+    "write_roots": [
+      ".",
+      "/tmp"
+    ]
+  },
+  "commands": {
+    "default": "allow",
+    "deny": [
+      "rm -r|-R|--recursive /",
+      "rm -r|-R|--recursive ~",
+      "git push --force|-f",
+      "git reset --hard",
+      "chmod -R|--recursive 777"
+    ],
+    "ask": [
+      "git push",
+      "npm publish",
+      "pip install",
+      "docker run"
+    ]
+  },
+  "network": {
+    "on_violation": "deny"
+  },
+  "opaque": {
+    "default": "ask",
+    "pipe_to_shell": "deny"
+  }
+}
