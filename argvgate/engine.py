@@ -885,3 +885,4 @@ class Engine:
                     seen.add(netcheck.normalize_host(cand.split("/")[0]))
         for h in sorted(seen):
             self._host(dec, h, name)
+
