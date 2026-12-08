@@ -15,7 +15,7 @@ from .policy import PolicyError, find_policy, load
 EXIT = {"allow": 0, "deny": 2, "ask": 3}
 USAGE_ERROR = 64
 
-STARTER = '''# argvgate policy. Docs: https://github.com/anishpentyala/argvgate
+STARTER = '''# argvgate policy. Docs: https://github.com/zq9hlt0/argvgate
 version = 1
 
 [paths]

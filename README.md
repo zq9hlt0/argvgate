@@ -13,7 +13,7 @@ No dependencies. Python 3.9+. MIT.
 ## Install
 
 ```sh
-pip install git+https://github.com/anishpentyala/argvgate
+pip install git+https://github.com/zq9hlt0/argvgate
 argvgate init                 # writes argvgate.toml
 argvgate probe                # tries hundreds of bypass variants against YOUR policy
 argvgate snippet claude       # prints the hook entry for .claude/settings.json
