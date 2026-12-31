@@ -4,7 +4,8 @@ import unittest
 from unittest import mock
 
 from argvgate import Engine, from_dict
-from argvgate.engine import _outside_expansions
+from argvgate.engine import _GiveUp, _outside_expansions
+from argvgate.shellparse import Word
 
 from .helpers import BASE_POLICY, ProjectCase
 
@@ -277,6 +278,9 @@ class CwdTests(ProjectCase):
         self.assertEqual(lax.check_bash("cd a; cat x; " * 2000).action, "deny")
         with mock.patch("argvgate.engine.TIME_LIMIT", -1.0):
             self.assertEqual(lax.check_bash("ls").action, "deny")
+            self.assertEqual(lax.check_path("read", "notes.txt").action, "deny")
+            with self.assertRaises(_GiveUp):
+                lax._pathish(Word("notes.txt"))
         self.assertAllowed("sudo -uDan cat README.md")
 
     def test_cd_then_relative(self):

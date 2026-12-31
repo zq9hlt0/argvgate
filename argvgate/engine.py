@@ -236,16 +236,17 @@ class Engine:
             for cmd in parsed.commands:
                 self._run(dec, cmd, 0)
         except _GiveUp as e:
-            # Always deny, whatever the policy says about unparsed commands: the
-            # rest is unchecked, and a hook that times out may let it through.
-            dec.add(Finding("deny", "limit", "%s; split it into smaller commands" % e, "limit"))
+            self._gave_up(dec, "%s; split it into smaller commands" % e)
         return dec
 
     def check_path(self, access: str, path: str, recursive: bool = False) -> Decision:
         dec = Decision()
         self._cwds = [self.cwd]
         self._deadline = time.monotonic() + TIME_LIMIT
-        self._path(dec, access, Word(path), recursive, "tool call")
+        try:
+            self._path(dec, access, Word(path), recursive, "tool call")
+        except _GiveUp:
+            self._gave_up(dec, "path takes too long to check")
         return dec
 
     def check_url(self, url: str) -> Decision:
@@ -274,6 +275,11 @@ class Engine:
         return dec
 
     # -------------------------------------------------------------- findings
+
+    def _gave_up(self, dec: Decision, detail: str) -> None:
+        # Always deny, whatever the policy says about unparsed commands: the
+        # rest is unchecked, and a hook that times out may let it through.
+        dec.add(Finding("deny", "limit", detail, "limit"))
 
     def _opaque(self, dec: Decision, kind: str, detail: str) -> None:
         act = self.policy.opaque_action(kind)
@@ -644,6 +650,7 @@ class Engine:
         return out
 
     def _pathish(self, w: Word) -> bool:
+        self._check_time()  # testing a long argument list is work too
         t = w.text
         if w.dynamic or w.glob:
             return True
