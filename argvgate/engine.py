@@ -165,6 +165,24 @@ def _outside_expansions(text: str) -> str:
     return text if closers else "".join(out)
 
 
+_DEFAULTED = re.compile(r"\$\{\w+:?[-=+]([^{}$`]*)\}")
+
+
+def _written_default(text: str) -> Optional[str]:
+    """The word as it reads when each ${VAR:-x} takes the x written in it.
+
+    None if the word has no such part, or still needs a value from outside.
+    A fixed number of passes covers ordinary nesting and stays linear.
+    """
+    out = text
+    for _ in range(3):
+        out = _DEFAULTED.sub(r"\1", out)
+    if out == text or "$" in out or "`" in out:
+        return None
+    # ${D:-"/etc/x"}: the shell drops these quotes and backslashes
+    return re.sub(r"""["'\\]""", "", out) or None
+
+
 class Engine:
     def __init__(self, policy: Policy, cwd: Optional[str] = None, home: Optional[str] = None,
                  root: Optional[str] = None):
@@ -275,6 +293,9 @@ class Engine:
 
     def _path(self, dec: Decision, access: str, word: Word, recursive: bool, who: str) -> None:
         if word.dynamic:
+            written = _written_default(word.text)
+            if written:  # "${D:-/etc/passwd}" names a path the command may use
+                self._path(dec, access, Word(written, False, word.glob, word.quoted), recursive, who)
             self._opaque(dec, "dynamic_path", "%s: path built from an expansion: %s" % (who, word.text))
             return
         pats = self.deny_read if access == "read" else self.deny_write
@@ -679,6 +700,12 @@ class Engine:
                 read_only = t[1:2] in ("I", "L")  # compiler include and library directories
             w = Word(part, a.dynamic, a.glob, a.quoted)
             if w.dynamic:
+                written = _written_default(part)
+                if written and self._pathish(Word(written, False, a.glob, a.quoted)):
+                    literal = Word(written, False, a.glob, a.quoted)
+                    self._path(dec, "read", literal, False, name)
+                    if (self.deny_write or self.write_roots) and not read_only:
+                        self._path(dec, "write", literal, False, name)
                 # its value is unknown, so only write_roots can ask about it
                 if self.write_roots and not read_only and "/" in _outside_expansions(part) and "://" not in part:
                     self._opaque(dec, "dynamic_path", "%s: path built from an expansion: %s" % (name, part))

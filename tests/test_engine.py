@@ -126,6 +126,19 @@ class WriteTests(ProjectCase):
         self.assertEqual(_outside_expansions(word + "/x"), "/x")
         self.assertLess(time.perf_counter() - start, 5)
 
+    def test_written_default_of_an_expansion_is_checked(self):
+        for cmd in ("cat ${D:-.env}", "cat ${D:=.env}", "cat ${D-.env}", "cat ./${D:-.env}",
+                    "cat ${D:-${E:-.env}}", "frob ${D:-.env}", "frob --out=${D:-/etc/x}",
+                    "frob -o${D:-/etc/x}", "echo x > ${D:-/etc/x}"):
+            self.assertDenied(cmd)
+        for cmd in ('cat ${D:-".env"}', "frob ${D:-'/etc/x'}", 'frob ${D:-"/etc/x"}',
+                    'echo x > ${D:-"/etc/x"}', "frob ${D:-\\/etc/x}"):
+            self.assertDenied(cmd)
+        for cmd in ("cat ${D:-src/main.py}", "cat ${D:?.env}", "cat ${D:-$E}"):
+            self.assertEqual(self.action(cmd), "ask", cmd)
+        self.assertAllowed("frob ${D:-src/main.py}")
+        self.assertAllowed("cat '${D:-.env}'")
+
     def test_glued_value_obeys_deny_read(self):
         self.assertDenied("frob -f./.env")
         self.assertDenied("frob -I~/.ssh/id_rsa")
