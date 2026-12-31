@@ -132,6 +132,39 @@ def brace_expand(text: str, limit: int = 64) -> List[str]:
     return [text]
 
 
+_VARIABLE = re.compile(r"\$(?:\w+|[@*#?$!-])")
+
+
+def _outside_expansions(text: str) -> str:
+    """What is left of a word without its $(...), `...`, ${...} and $VAR parts.
+
+    One pass, so a deeply nested word cannot stall the gate. Anything left
+    unclosed keeps the whole word.
+    """
+    out: List[str] = []
+    closers: List[str] = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        var = _VARIABLE.match(text, i) if c == "$" else None
+        if closers and c == closers[-1]:
+            closers.pop()
+        elif c == "`":
+            closers.append("`")
+        elif text.startswith(("$(", "${"), i):
+            closers.append(")" if text[i + 1] == "(" else "}")
+            i += 1
+        elif c == "(" and closers and closers[-1] == ")":
+            closers.append(")")
+        elif var:
+            i = var.end()
+            continue
+        elif not closers:
+            out.append(c)
+        i += 1
+    return text if closers else "".join(out)
+
+
 class Engine:
     def __init__(self, policy: Policy, cwd: Optional[str] = None, home: Optional[str] = None,
                  root: Optional[str] = None):
@@ -635,19 +668,24 @@ class Engine:
         # unknown command: any path-looking argument may be read or written
         for a in args:
             t = a.text
-            parts = [t]
+            part, read_only = t, False
             if t.startswith("-") and "=" in t:
-                parts = [t.split("=", 1)[1]]
+                part = t.split("=", 1)[1]
             elif t.startswith("-"):
-                continue
-            for part in parts:
-                w = Word(part, a.dynamic, a.glob, a.quoted)
-                if self._pathish(w) and not (w.dynamic and not re.search(r"[/.]", w.text.split("$")[0])):
-                    if w.dynamic:
-                        continue  # too noisy to ask about every unknown command; known file commands do
-                    self._path(dec, "read", w, False, name)
-                    if self.deny_write or self.write_roots:
-                        self._path(dec, "write", w, False, name)
+                # "-o/etc/x": a value glued to a one-letter flag
+                part = t[2:]
+                if t.startswith("--") or part == "/" or not part.startswith(("/", "~", "./", "../", "$")):
+                    continue
+                read_only = t[1:2] in ("I", "L")  # compiler include and library directories
+            w = Word(part, a.dynamic, a.glob, a.quoted)
+            if w.dynamic:
+                # its value is unknown, so only write_roots can ask about it
+                if self.write_roots and not read_only and "/" in _outside_expansions(part) and "://" not in part:
+                    self._opaque(dec, "dynamic_path", "%s: path built from an expansion: %s" % (name, part))
+            elif self._pathish(w):
+                self._path(dec, "read", w, False, name)
+                if (self.deny_write or self.write_roots) and not read_only:
+                    self._path(dec, "write", w, False, name)
 
     def _grep_like(self, dec, name, args, flags):
         texts = [a.text for a in args]

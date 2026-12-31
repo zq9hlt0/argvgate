@@ -1,7 +1,9 @@
 import os
+import time
 import unittest
 
 from argvgate import Engine, from_dict
+from argvgate.engine import _outside_expansions
 
 from .helpers import BASE_POLICY, ProjectCase
 
@@ -105,6 +107,28 @@ class WriteTests(ProjectCase):
         self.assertEqual(eng.check_bash("frobnicate /etc/hosts").action, "deny")
         self.assertEqual(eng.check_bash("frobnicate --out=/etc/hosts").action, "deny")
         self.assertEqual(eng.check_bash("frobnicate src/main.py").action, "allow")
+
+    def test_unknown_command_glued_and_expanded_values(self):
+        data = dict(BASE_POLICY, paths={"write_roots": ["."]})
+        eng = Engine(from_dict(data), cwd=self.proj, home=self.home)
+        for cmd in ("frob -o/etc/x", "frob -o~/x", "frob -o../x"):
+            self.assertEqual(eng.check_bash(cmd).action, "deny", cmd)
+        for cmd in ("frob $X/etc", "frob --out=$X/etc", "frob -o$X/etc", 'frob "$(pwd)/x"'):
+            self.assertEqual(eng.check_bash(cmd).action, "ask", cmd)
+        for cmd in ("frob -I/usr/include", "frob -L$PREFIX/lib", "frob -F/", "frob -ofile.txt",
+                    "frob $message",
+                    'frob "$(git diff src/main.py)"', 'frob "$(git log $(git merge-base origin/a b))"'):
+            self.assertEqual(eng.check_bash(cmd).action, "allow", cmd)
+
+    def test_deeply_nested_expansion_is_quick(self):
+        word = "$(" * 50000 + ")" * 50000
+        start = time.perf_counter()
+        self.assertEqual(_outside_expansions(word + "/x"), "/x")
+        self.assertLess(time.perf_counter() - start, 5)
+
+    def test_glued_value_obeys_deny_read(self):
+        self.assertDenied("frob -f./.env")
+        self.assertDenied("frob -I~/.ssh/id_rsa")
 
     def test_symlink_escape_from_write_root(self):
         os.symlink("/etc", self.proj + "/etc-link")
