@@ -58,7 +58,7 @@ Unknown keys are errors, so a typo like `deny_reed` fails loudly instead of sile
 ## What it checks
 
 - Redirections: `> >> >| &> <` count as writes and reads.
-- `cat`, `head`, `less`, `sed`, `awk`, `grep`, `cp`, `mv`, `tee`, `dd`, `tar`, `curl -o`/`-T`/`-d @file` and similar know which arguments are files and whether they are read or written. Unknown commands have every path-looking argument checked against both deny lists.
+- `cat`, `head`, `less`, `sed`, `awk`, `grep`, `cp`, `mv`, `tee`, `dd`, `tar`, `curl -o`/`-T`/`-d @file` and similar know which arguments are files and whether they are read or written. Unknown commands have every path-looking argument treated as both read and written: it is checked against both deny lists and `write_roots`.
 - Recursion: `grep -r`, `rg`, `cp -r`, `tar`, `rsync`, `rm -r`, `find ... -exec`, `git grep` walk the directory (bounded) and deny if a denied file is reachable.
 - Wrappers: `sudo doas env nice nohup timeout command exec stdbuf time xargs watch find -exec bash -c sh -c eval`, nested up to 6 deep.
 - Hosts in `curl wget ssh scp rsync nc git clone ...`: lowercased, userinfo and port stripped, trailing dot removed, punycode, and decimal/hex/octal/short IPv4 forms and IPv4-mapped IPv6 normalized before matching.

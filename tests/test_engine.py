@@ -99,6 +99,13 @@ class WriteTests(ProjectCase):
         self.assertEqual(eng.check_bash("echo x > " + self.tmp + "/real-scratch/a").action, "allow")
         self.assertEqual(eng.check_bash("echo x > " + self.tmp + "/elsewhere").action, "deny")
 
+    def test_unknown_command_obeys_write_roots_without_deny_write(self):
+        data = dict(BASE_POLICY, paths={"write_roots": ["."]})
+        eng = Engine(from_dict(data), cwd=self.proj, home=self.home)
+        self.assertEqual(eng.check_bash("frobnicate /etc/hosts").action, "deny")
+        self.assertEqual(eng.check_bash("frobnicate --out=/etc/hosts").action, "deny")
+        self.assertEqual(eng.check_bash("frobnicate src/main.py").action, "allow")
+
     def test_symlink_escape_from_write_root(self):
         os.symlink("/etc", self.proj + "/etc-link")
         self.assertDenied("echo x > etc-link/hosts")

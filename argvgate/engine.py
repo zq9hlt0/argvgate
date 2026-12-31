@@ -632,7 +632,7 @@ class Engine:
             return
         if name in NO_FILE_CMDS:
             return
-        # unknown command: check path-looking arguments against both deny lists
+        # unknown command: any path-looking argument may be read or written
         for a in args:
             t = a.text
             parts = [t]
@@ -646,7 +646,7 @@ class Engine:
                     if w.dynamic:
                         continue  # too noisy to ask about every unknown command; known file commands do
                     self._path(dec, "read", w, False, name)
-                    if self.deny_write:
+                    if self.deny_write or self.write_roots:
                         self._path(dec, "write", w, False, name)
 
     def _grep_like(self, dec, name, args, flags):
