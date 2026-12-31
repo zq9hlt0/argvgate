@@ -260,6 +260,22 @@ class CwdTests(ProjectCase):
         self.assertEqual(eng.check_bash("cat .env").action, "deny")
         self.assertEqual(eng.check_bash("cat main.py").action, "allow")
 
+    def test_other_ways_to_change_directory(self):
+        for cmd in ("cd && cat .ssh/id_rsa", "cd; cat .ssh/id_rsa", "cd --; cat .ssh/id_rsa",
+                    "env -C%s/.ssh cat id_rsa", "env -iC %s/.ssh cat id_rsa",
+                    "env --chdir=%s/.ssh cat id_rsa", "sudo -D %s/.ssh cat id_rsa",
+                    "sudo -nD%s/.ssh cat id_rsa", "sudo --chdir %s/.ssh cat id_rsa",
+                    "sudo --chdir=%s/.ssh cat id_rsa"):
+            self.assertDenied(cmd.replace("%s", self.home))
+        self.assertDenied("git diff --no-index .env README.md")
+        self.assertAllowed("cd && cat notes.txt")
+        # directories are not followed without limit
+        many = "".join("cd d%d; " % i for i in range(200)) + "cat notes.txt"
+        self.assertNotEqual(self.engine.check_bash(many).action, "allow")
+        # the directory the shell ends up in is still checked
+        self.assertDenied(many + "; cd %s/.ssh; cat id_rsa" % self.home)
+        self.assertAllowed("sudo -uDan cat README.md")
+
     def test_cd_then_relative(self):
         self.assertDenied("cd src && cat ../.env")
 

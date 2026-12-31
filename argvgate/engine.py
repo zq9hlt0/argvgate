@@ -27,7 +27,7 @@ INTERPRETERS_INLINE = {
     "deno": {"eval"}, "bun": {"-e", "--eval"}, "Rscript": {"-e"},
 }
 WRAPPER_ARITY: Dict[str, Set[str]] = {
-    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t"},
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t"},  # short ones: see _option
     "doas": {"-u", "-C"},
     "timeout": {"-s", "-k", "--signal", "--kill-after"},
     "nice": {"-n"}, "ionice": {"-c", "-n", "-p"}, "stdbuf": {"-i", "-o", "-e"},
@@ -42,6 +42,7 @@ READ_CMDS = {
     "emacs", "view", "pr", "expand", "unexpand", "tr", "jq", "yq", "source", ".", "ar", "openssl", "gpg",
     "shasum", "lsattr", "getfacl", "xattr", "pbcopy", "xclip", "wl-copy", "fd", "locate",
 }
+MAX_CWDS = 64
 GREP_LIKE = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "ugrep", "sed", "awk", "gawk", "mawk"}
 GREP_ALWAYS_RECURSIVE = {"rg", "ag", "ack"}
 WRITE_CMDS = {"rm", "rmdir", "unlink", "shred", "truncate", "touch", "mkdir", "chmod", "chown", "chgrp",
@@ -398,7 +399,10 @@ class Engine:
                     if args[i].text == "--":
                         i += 1
                         break
-                    i += 2 if args[i].text in arity else 1
+                    if name == "sudo":
+                        i += self._option(dec, args, i, "ughpCDRTUrt", "D", "--chdir")
+                    else:
+                        i += 2 if args[i].text in arity else 1
             return self._next(dec, args[i:], cmd, depth)
         if name == "env":
             i = 0
@@ -408,12 +412,10 @@ class Engine:
                     if i + 1 < len(args):
                         return self._sub_parse(dec, args[i + 1], cmd, depth)
                     return ("done", None)
-                if t in ("-u", "-C", "--unset", "--chdir"):
-                    if t in ("-C", "--chdir") and i + 1 < len(args) and not args[i + 1].dynamic:
-                        self._cwds.append(os.path.normpath(os.path.join(self._cwds[0], args[i + 1].text)))
+                if t == "--unset":
                     i += 2
                 elif t.startswith("-") and t != "-":
-                    i += 1
+                    i += self._option(dec, args, i, "uC", "C", "--chdir")
                 elif shellparse._ASSIGN_RE.match(t):
                     i += 1
                 else:
@@ -451,6 +453,42 @@ class Engine:
         if name == "find":
             return self._find(dec, args, cmd, depth)
         return None
+
+    def _option(self, dec, args, i, with_value: str, letter: str, long: str) -> int:
+        """Read the wrapper option at args[i], following it if it changes
+        directory (-D dir, -Ddir, -nD dir, --chdir=dir). Returns how many
+        words it takes up."""
+        t = args[i].text
+        value, words = None, 1
+        if t.startswith("--"):
+            flag, eq, glued = t.partition("=")
+            if flag == long:
+                value, words = (glued, 1) if eq else (None, 2)
+                if not eq and i + 1 < len(args):
+                    value = args[i + 1].text
+        else:
+            for at, ch in enumerate(t[1:], 1):
+                if ch in with_value:
+                    glued = t[at + 1:]
+                    words = 1 if glued else 2
+                    if ch == letter:
+                        value = glued or (args[i + 1].text if i + 1 < len(args) else None)
+                    break
+        if value and not args[i].dynamic and not (words == 2 and args[i + 1].dynamic):
+            self._chdir(dec, expand_home(value, self.home))
+        return words
+
+    def _chdir(self, dec, target: str) -> None:
+        """Follow a directory change. Earlier directories stay on the list, so
+        relative paths are checked against each of them; the newest is last."""
+        new = os.path.normpath(os.path.join(self._cwds[-1], target))
+        if new in self._cwds:
+            self._cwds.remove(new)
+        elif len(self._cwds) >= MAX_CWDS:
+            # drop the oldest visit, never the start or where the shell is now
+            self._opaque(dec, "unparsed", "too many directory changes to follow")
+            del self._cwds[1]
+        self._cwds.append(new)
 
     def _next(self, dec, rest, cmd, depth, stdin_args=False):
         if not rest:
@@ -564,7 +602,7 @@ class Engine:
         while i < len(args) and args[i].text.startswith("-"):
             t = args[i].text
             if t == "-C" and i + 1 < len(args) and not args[i + 1].dynamic:
-                self._cwds.append(os.path.normpath(os.path.join(self._cwds[-1], args[i + 1].text)))
+                self._chdir(dec, args[i + 1].text)
             if t == "-c" and i + 1 < len(args) and re.match(r"(?i)alias\.[^=]*=!", args[i + 1].text):
                 self._opaque(dec, "inline_code", "git -c alias with a shell command")
             i += 2 if t in GIT_GLOBAL_VALUE_OPTS else 1
@@ -665,7 +703,9 @@ class Engine:
         if name == "cd" or name == "pushd":
             tgt = self._positionals(args)
             if tgt and not tgt[0].dynamic:
-                self._cwds.append(os.path.normpath(os.path.join(self._cwds[-1], expand_home(tgt[0].text, self.home))))
+                self._chdir(dec, expand_home(tgt[0].text, self.home))
+            elif name == "cd" and not tgt and not [a for a in args if a.text == "-"]:
+                self._chdir(dec, self.home)  # a bare "cd" goes home
             return
         if name in READ_CMDS:
             rec = name in ALWAYS_RECURSIVE or bool(flags & FLAG_RECURSIVE.get(name, set()))
@@ -869,6 +909,9 @@ class Engine:
                 after = rest[[w.text for w in rest].index("--") + 1:]
                 for w in after:
                     self._path(dec, "read", w, True, "git " + sub + " pathspec")
+        if sub == "diff" and "--no-index" in [w.text for w in rest]:
+            for w in pos:  # compares any two files, in a repository or not
+                self._path(dec, "read", w, True, "git diff --no-index")
         if sub == "grep":
             has_e = any(w.text in ("-e", "-f") for w in rest)
             targets = pos if has_e else pos[1:]

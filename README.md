@@ -110,12 +110,12 @@ argvgate test policy-cases.json   # your own expectations: [{"command": "...", "
 Read these before relying on it.
 
 - **Programs are opaque.** `python script.py`, `make`, `npm run`, `./build.sh` can read or write anything. argvgate checks the script file path, not what is inside. Inline code (`python -c`) triggers the `inline_code` setting.
-- **No data flow.** `X=.env; cat "$X"` is flagged as a dynamic path (ask by default). `git log -p` and `git diff` can print the contents of a denied file without naming it; only explicit `REV:path` and pathspecs are checked.
+- **No data flow.** `X=.env; cat "$X"` is flagged as a dynamic path (ask by default). `git log -p` and `git diff` can print the contents of a denied file without naming it; only explicit `REV:path`, pathspecs and `git diff --no-index` operands are checked.
 - `git add .` can stage a denied file, since checks apply to explicit path arguments, not directory walks.
-- **Directory changes are approximated.** After `cd`, relative paths are checked against both the original and the new directory, so it can over-block, never under-block. Subshell scoping is not modeled.
+- **Directory changes are approximated.** After `cd`, `pushd`, `env -C`, `sudo -D` or `git -C`, relative paths are checked against both the original and the new directory, which can over-block. A directory that comes from an expansion (`cd "$D"`) is not known, so paths relative to it are not checked there. Subshells and `||` are not modeled: in `(cd a); cd ../b`, the second target is resolved as if the first had stuck.
 - **Race conditions.** Recursive checks look at the disk when the call is checked. A file created by the same command is not seen.
 - **Shell coverage.** POSIX-style bash and zsh syntax. `case`, `(( ))` arithmetic commands and the `function` keyword are flagged as `unparsed`. fish, PowerShell and cmd syntax are not parsed.
-- **Network.** Hosts are only extracted for known commands and for any argument containing a `scheme://` URL. A tool that takes a host some other way is not seen. This is not a firewall.
+- **Network.** Names are not resolved, so denying `127.0.0.1` does not cover `localhost`; list both. Hosts are only extracted for known commands and for any argument containing a `scheme://` URL. A tool that takes a host some other way is not seen. This is not a firewall.
 - **Hook coverage.** The hook sees tool calls. It does not see what an MCP server or a subagent does outside those calls.
 
 If you find a command that slips through, please open an issue with the command and your policy.
