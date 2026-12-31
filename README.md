@@ -115,6 +115,7 @@ Read these before relying on it.
 - **Directory changes are approximated.** After `cd`, `pushd`, `env -C`, `sudo -D` or `git -C`, relative paths are checked against both the original and the new directory, which can over-block. A directory that comes from an expansion (`cd "$D"`) is not known, so paths relative to it are not checked there. Subshells and `||` are not modeled: in `(cd a); cd ../b`, the second target is resolved as if the first had stuck.
 - **Race conditions.** Recursive checks look at the disk when the call is checked. A file created by the same command is not seen.
 - **Shell coverage.** POSIX-style bash and zsh syntax. `case`, `(( ))` arithmetic commands and the `function` keyword are flagged as `unparsed`. fish, PowerShell and cmd syntax are not parsed.
+- **Size.** A command that moves through more than 64 directories, or takes over 10 seconds to check, is denied rather than passed on half-checked. A single slow filesystem call is not interrupted.
 - **Network.** Names are not resolved, so denying `127.0.0.1` does not cover `localhost`; list both. Hosts are only extracted for known commands and for any argument containing a `scheme://` URL. A tool that takes a host some other way is not seen. This is not a firewall.
 - **Hook coverage.** The hook sees tool calls. It does not see what an MCP server or a subagent does outside those calls.
 

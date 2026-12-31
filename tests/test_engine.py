@@ -1,6 +1,7 @@
 import os
 import time
 import unittest
+from unittest import mock
 
 from argvgate import Engine, from_dict
 from argvgate.engine import _outside_expansions
@@ -269,11 +270,13 @@ class CwdTests(ProjectCase):
             self.assertDenied(cmd.replace("%s", self.home))
         self.assertDenied("git diff --no-index .env README.md")
         self.assertAllowed("cd && cat notes.txt")
-        # directories are not followed without limit
+        # past the limit the command is denied, even if unparsed is allowed
+        lax = Engine(from_dict({"opaque": {"default": "allow", "unparsed": "allow"}}), cwd=self.proj, home=self.home)
         many = "".join("cd d%d; " % i for i in range(200)) + "cat notes.txt"
-        self.assertNotEqual(self.engine.check_bash(many).action, "allow")
-        # the directory the shell ends up in is still checked
-        self.assertDenied(many + "; cd %s/.ssh; cat id_rsa" % self.home)
+        self.assertEqual(lax.check_bash(many).action, "deny")
+        self.assertEqual(lax.check_bash("cd a; cat x; " * 2000).action, "deny")
+        with mock.patch("argvgate.engine.TIME_LIMIT", -1.0):
+            self.assertEqual(lax.check_bash("ls").action, "deny")
         self.assertAllowed("sudo -uDan cat README.md")
 
     def test_cd_then_relative(self):

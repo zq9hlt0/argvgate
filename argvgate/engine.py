@@ -5,6 +5,7 @@ from __future__ import annotations
 import glob as _glob
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
@@ -42,7 +43,8 @@ READ_CMDS = {
     "emacs", "view", "pr", "expand", "unexpand", "tr", "jq", "yq", "source", ".", "ar", "openssl", "gpg",
     "shasum", "lsattr", "getfacl", "xattr", "pbcopy", "xclip", "wl-copy", "fd", "locate",
 }
-MAX_CWDS = 64
+MAX_CWDS = 64  # directories one command may visit
+TIME_LIMIT = 10.0  # seconds spent on one command before giving up
 GREP_LIKE = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "ugrep", "sed", "awk", "gawk", "mawk"}
 GREP_ALWAYS_RECURSIVE = {"rg", "ag", "ack"}
 WRITE_CMDS = {"rm", "rmdir", "unlink", "shred", "truncate", "touch", "mkdir", "chmod", "chown", "chgrp",
@@ -77,6 +79,10 @@ NO_FILE_CMDS = {"echo", "printf", "true", "false", ":", "test", "[", "[[", "slee
 SPECIAL_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/stdin", "/dev/zero", "/dev/random", "/dev/urandom"}
 _PROC_RE = re.compile(r"^/proc/(self|thread-self|\d+)/(cwd|root|fd|exe|environ|task)(/|$)")
 _HOSTNAME_RE = re.compile(r"^(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+(?::\d+)?$|^localhost(?::\d+)?$|^\d+(?::\d+)?$")
+
+
+class _GiveUp(Exception):
+    """The command is too much work to check in full."""
 
 
 @dataclass
@@ -222,16 +228,23 @@ class Engine:
     def check_bash(self, command: str) -> Decision:
         dec = Decision()
         self._cwds = [self.cwd]
-        parsed = shellparse.parse(command, {"HOME": self.home, "PWD": self.cwd})
-        for kind, detail in parsed.opaque:
-            self._opaque(dec, kind, detail)
-        for cmd in parsed.commands:
-            self._run(dec, cmd, 0)
+        self._deadline = time.monotonic() + TIME_LIMIT
+        try:
+            parsed = shellparse.parse(command, {"HOME": self.home, "PWD": self.cwd})
+            for kind, detail in parsed.opaque:
+                self._opaque(dec, kind, detail)
+            for cmd in parsed.commands:
+                self._run(dec, cmd, 0)
+        except _GiveUp as e:
+            # Always deny, whatever the policy says about unparsed commands: the
+            # rest is unchecked, and a hook that times out may let it through.
+            dec.add(Finding("deny", "limit", "%s; split it into smaller commands" % e, "limit"))
         return dec
 
     def check_path(self, access: str, path: str, recursive: bool = False) -> Decision:
         dec = Decision()
         self._cwds = [self.cwd]
+        self._deadline = time.monotonic() + TIME_LIMIT
         self._path(dec, access, Word(path), recursive, "tool call")
         return dec
 
@@ -302,6 +315,7 @@ class Engine:
         pats = self.deny_read if access == "read" else self.deny_write
         rule = "paths.deny_read" if access == "read" else "paths.deny_write"
         for text in self._expand_candidates(word):
+            self._check_time()
             if text in SPECIAL_DEVICES:
                 continue
             hit = False
@@ -336,7 +350,12 @@ class Engine:
 
     # ------------------------------------------------------------ run command
 
+    def _check_time(self) -> None:
+        if time.monotonic() > self._deadline:
+            raise _GiveUp("command takes too long to check")
+
     def _run(self, dec: Decision, cmd: SimpleCommand, depth: int) -> None:
+        self._check_time()
         if depth > MAX_DEPTH:
             self._opaque(dec, "unparsed", "wrapper nesting too deep")
             return
@@ -485,9 +504,7 @@ class Engine:
         if new in self._cwds:
             self._cwds.remove(new)
         elif len(self._cwds) >= MAX_CWDS:
-            # drop the oldest visit, never the start or where the shell is now
-            self._opaque(dec, "unparsed", "too many directory changes to follow")
-            del self._cwds[1]
+            raise _GiveUp("command changes into too many directories to check")
         self._cwds.append(new)
 
     def _next(self, dec, rest, cmd, depth, stdin_args=False):
